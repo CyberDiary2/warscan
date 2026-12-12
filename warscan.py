@@ -30,6 +30,7 @@ import argparse
 import csv
 import json
 import os
+import pwd
 import re
 import socket
 import sqlite3
@@ -38,6 +39,48 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
+
+
+def _invoking_user():
+    """The real user, even under sudo (SUDO_USER), else the current user."""
+    u = os.environ.get("SUDO_USER")
+    if u and u != "root":
+        return u
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return None
+
+
+def default_outdir():
+    """Default log dir in the invoking user's home, not /root under sudo."""
+    u = os.environ.get("SUDO_USER")
+    if u and u != "root":
+        try:
+            return os.path.join(pwd.getpwnam(u).pw_dir, "warscan-logs")
+        except KeyError:
+            pass
+    return os.path.join(os.path.expanduser("~"), "warscan-logs")
+
+
+def chown_to_invoking_user(path):
+    """If running as root via sudo, give the path back to the real user."""
+    if os.geteuid() != 0:
+        return
+    u = _invoking_user()
+    if not u or u == "root":
+        return
+    try:
+        pw = pwd.getpwnam(u)
+    except KeyError:
+        return
+    for root, dirs, files in os.walk(path):
+        for name in [root] + [os.path.join(root, d) for d in dirs] \
+                            + [os.path.join(root, f) for f in files]:
+            try:
+                os.chown(name, pw.pw_uid, pw.pw_gid)
+            except OSError:
+                pass
 
 APP = "warscan"
 VERSION = "1.0"
@@ -571,7 +614,9 @@ def main():
                          "device like /dev/ttyUSB0 (any NMEA GPS). Default: auto")
     ap.add_argument("--baud", type=int, default=9600, help="serial GPS baud (default 9600)")
     ap.add_argument("--interval", type=float, default=8, help="seconds between scans (default 8)")
-    ap.add_argument("--outdir", default=os.path.expanduser("~/warscan-logs"))
+    ap.add_argument("--outdir", default=default_outdir(),
+                    help="log directory (default: invoking user's ~/warscan-logs, "
+                         "even under sudo)")
     ap.add_argument("--port", type=int, default=5051, help="dashboard port (default 5051)")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--no-dashboard", action="store_true")
@@ -580,6 +625,7 @@ def main():
     args = ap.parse_args()
 
     store = Store(args.outdir)
+    chown_to_invoking_user(args.outdir)  # don't leave logs root-owned under sudo
     gps = GPS(source=args.gps, baud=args.baud)
     stop = threading.Event()
 
