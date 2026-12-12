@@ -21,6 +21,12 @@ sudo apt install -y iw gpsd gpsd-clients python3-flask   # Debian/Pi
 # pyserial is optional (serial GPS works without it via stty): pip install pyserial
 ```
 
+> **Install Flask system-wide, not per-user.** warscan needs root for `iw scan`,
+> so it runs under `sudo` (as root). A per-user `pip install flask` lands in
+> `~/.local/...` and is invisible to root, so the dashboard would report Flask
+> missing. Use the system package above (`sudo apt install python3-flask`), or
+> `sudo pip install flask --break-system-packages`.
+
 ## Run
 
 ```bash

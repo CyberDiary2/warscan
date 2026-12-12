@@ -555,8 +555,12 @@ def run_dashboard(store, gps, host, port, stop):
     try:
         from flask import Flask, jsonify
     except ImportError:
-        print("[dash] flask not installed — dashboard disabled "
-              "(pip install flask). Scanning/logging continues.")
+        print("[dash] flask not importable as the user running warscan — dashboard "
+              "disabled. Scanning/logging continues.\n"
+              "       warscan runs under sudo (root), so a per-user 'pip install "
+              "flask' won't be visible. Install it system-wide:\n"
+              "         sudo apt install -y python3-flask\n"
+              "       (or: sudo pip install flask --break-system-packages)")
         return
     import logging
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
