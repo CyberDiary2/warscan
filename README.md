@@ -3,6 +3,9 @@
 A small, self-contained Wi-Fi wardriver with a live map. One Python file, no
 Kismet, **no monitor mode**, and it reads **any** GPS — not just u-blox.
 
+**Building one from scratch on a Raspberry Pi 4?** See the full step-by-step guide,
+including flashing the SD card: [docs/BUILD.md](docs/BUILD.md).
+
 ## Why it's different from the first build
 
 - **No Kismet.** It scans Wi-Fi itself with `iw dev <iface> scan` (active scan).
