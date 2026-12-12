@@ -480,6 +480,14 @@ class Store:
         keys = ("lat", "lon", "ssid", "bssid", "enc", "channel", "band", "rssi")
         return [dict(zip(keys, r)) for r in rows]
 
+    def networks(self):
+        with self.lock:
+            rows = self.con.execute(
+                "SELECT bssid,ssid,enc,channel,band,best_rssi,lat,lon,last_seen "
+                "FROM networks ORDER BY best_rssi DESC").fetchall()
+        keys = ("bssid", "ssid", "enc", "channel", "band", "rssi", "lat", "lon", "last_seen")
+        return [dict(zip(keys, r)) for r in rows]
+
 
 # --------------------------------------------------------------------------- #
 #  Scanner loop                                                                #
@@ -507,44 +515,135 @@ def scanner_loop(iface, gps, store, interval, stop):
 PAGE = """<!doctype html><html><head><meta charset=utf-8>
 <title>warscan</title><meta name=viewport content="width=device-width,initial-scale=1">
 <link rel=stylesheet href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel=stylesheet href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+<link rel=stylesheet href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 <style>
- html,body{margin:0;height:100%;background:#10140f;color:#cfe3c0;font:13px system-ui}
- #bar{position:fixed;z-index:1000;top:8px;left:8px;background:rgba(16,20,15,.9);
-      border:1px solid #3a4a30;border-radius:6px;padding:8px 12px}
- #bar b{color:#8fcf6a}
- #map{position:absolute;inset:0;background:#10140f}
- .leaflet-popup-content-wrapper{background:#1a2113;color:#cfe3c0}
+ :root{--bg:#0d1410;--panel:#121a14;--border:#26341f;--text:#cfe3c0;
+       --muted:#7f9873;--accent:#8fcf6a}
+ *{box-sizing:border-box}
+ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+   font:13px/1.4 system-ui,sans-serif}
+ header{display:flex;align-items:center;gap:14px;padding:8px 14px;
+   border-bottom:1px solid var(--border);background:var(--panel)}
+ header h1{font-size:15px;letter-spacing:3px;color:var(--accent);margin:0;font-weight:700}
+ header .gps{font-size:12px;color:var(--muted)}
+ header .gps b{color:var(--accent)}
+ .layout{display:grid;grid-template-columns:260px 1fr;grid-template-rows:auto 1fr;
+   height:calc(100vh - 42px)}
+ .cards{grid-column:1/-1;display:flex;gap:1px;background:var(--border);
+   border-bottom:1px solid var(--border)}
+ .card{flex:1;background:var(--panel);padding:10px 16px}
+ .card .label{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:1px}
+ .card .value{font-size:24px;font-weight:700;color:var(--accent);margin-top:2px}
+ .card .value.red{color:#e5484d}
+ .sidebar{background:var(--border);display:flex;flex-direction:column;gap:1px;overflow-y:auto}
+ .panel{background:var(--panel);padding:12px 14px}
+ .panel h3{margin:0 0 9px;color:var(--muted);font-size:10px;text-transform:uppercase;
+   letter-spacing:1px}
+ .enc-row{display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer;user-select:none}
+ .enc-row input{accent-color:var(--accent)}
+ .dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+ .enc-name{flex:1}
+ .enc-cnt{color:var(--accent);font-size:12px}
+ .ssid-row{display:flex;justify-content:space-between;gap:8px;padding:2px 0;
+   border-bottom:1px solid var(--border)}
+ .ssid-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
+ .ssid-cnt{color:var(--accent);font-size:11px}
+ #map{background:var(--bg)}
+ .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#17210f;color:var(--text)}
+ .leaflet-popup-content b{color:var(--accent)}
+ .leaflet-control-layers{background:var(--panel)!important;color:var(--text)!important;
+   border:1px solid var(--border)!important}
 </style></head><body>
-<div id=bar>warscan — <b id=nets>0</b> networks · <b id=gps>GPS …</b> ·
- <span id=gpsq></span></div>
-<div id=map></div>
+<header>
+  <h1>WARSCAN</h1>
+  <div class=gps>GPS: <b id=gps>…</b> <span id=gpsq></span></div>
+</header>
+<div class=layout>
+  <div class=cards>
+    <div class=card><div class=label>networks</div><div class=value id=c-nets>0</div></div>
+    <div class=card><div class=label>with GPS</div><div class=value id=c-gps>0</div></div>
+    <div class=card><div class=label>open</div><div class="value red" id=c-open>0</div></div>
+    <div class=card><div class=label>sightings</div><div class=value id=c-obs>0</div></div>
+  </div>
+  <div class=sidebar>
+    <div class=panel><h3>encryption — click to filter</h3><div id=enc-filters></div></div>
+    <div class=panel><h3>top SSIDs</h3><div id=ssid-list></div></div>
+  </div>
+  <div id=map></div>
+</div>
 <script>
-const COL={Open:'#e5484d',WEP:'#f5a524',WPA:'#d6b400',WPA2:'#3ba55d',WPA3:'#4aa3ff'};
-const map=L.map('map').setView([0,0],2);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-  {attribution:'&copy; OpenStreetMap',maxZoom:19}).addTo(map);
-let fitted=false,layer=L.layerGroup().addTo(map);
+const ENC={Open:'#e5484d',WEP:'#f5a524',WPA:'#d6b400',WPA2:'#3ba55d',WPA3:'#4aa3ff'};
+const ORDER=['Open','WEP','WPA','WPA2','WPA3'];
+const active=new Set(ORDER);
+const map=L.map('map').setView([20,0],2);
+const osm=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {attribution:'&copy; OpenStreetMap',maxZoom:19});
+const carto=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+  {attribution:'&copy; OpenStreetMap &copy; CARTO',subdomains:'abcd',maxZoom:19});
+osm.addTo(map);
+L.control.layers({'OpenStreetMap':osm,'CARTO dark':carto},null,{position:'topright'}).addTo(map);
+const cluster=L.markerClusterGroup({maxClusterRadius:45,disableClusteringAtZoom:17});
+map.addLayer(cluster);
+let fitted=false;
+const col=e=>ENC[e]||'#888';
+
+function render(nets){
+  cluster.clearLayers();
+  const ll=[];
+  for(const n of nets){
+    if(!active.has(n.enc))continue;
+    if(n.lat==null||n.lon==null)continue;
+    const c=col(n.enc);
+    L.circleMarker([n.lat,n.lon],{radius:5,color:c,fillColor:c,fillOpacity:.85,weight:1})
+      .bindPopup('<b>'+(n.ssid||'(hidden)')+'</b><br>'+n.bssid+
+        '<br>enc: '+n.enc+'<br>ch '+n.channel+' ('+n.band+' GHz)<br>'+
+        (n.rssi!=null?n.rssi+' dBm':''))
+      .addTo(cluster);
+    ll.push([n.lat,n.lon]);
+  }
+  if(!fitted && ll.length){map.fitBounds(ll,{padding:[40,40],maxZoom:17});fitted=true;}
+}
+
+function buildFilters(counts){
+  const box=document.getElementById('enc-filters');
+  box.innerHTML='';
+  for(const e of ORDER){
+    const row=document.createElement('label');row.className='enc-row';
+    row.innerHTML='<input type=checkbox '+(active.has(e)?'checked':'')+'>'+
+      '<span class=dot style="background:'+col(e)+'"></span>'+
+      '<span class=enc-name>'+e+'</span><span class=enc-cnt>'+(counts[e]||0)+'</span>';
+    row.querySelector('input').addEventListener('change',ev=>{
+      ev.target.checked?active.add(e):active.delete(e);
+      render(window._nets||[]);
+    });
+    box.appendChild(row);
+  }
+}
+
+function topSSIDs(nets){
+  const m={};
+  for(const n of nets){if(n.ssid)m[n.ssid]=(m[n.ssid]||0)+1;}
+  const list=Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,15);
+  document.getElementById('ssid-list').innerHTML=list.map(([s,c])=>
+    '<div class=ssid-row><span class=ssid-name>'+s+'</span><span class=ssid-cnt>'+c+'</span></div>'
+  ).join('')||'<span style="color:var(--muted)">none yet</span>';
+}
+
 async function tick(){
   try{
     const s=await (await fetch('/api/stats')).json();
-    document.getElementById('nets').textContent=s.networks;
+    c_nets.textContent=s.networks; c_gps.textContent=s.with_gps;
+    c_open.textContent=s.open; c_obs.textContent=s.observations;
     const g=await (await fetch('/api/gps')).json();
-    document.getElementById('gps').textContent=
-      g.mode>=2?('FIX '+g.lat.toFixed(5)+','+g.lon.toFixed(5)):'NO FIX';
-    document.getElementById('gpsq').textContent='sats '+g.sats+' · '+g.src;
-    const pts=await (await fetch('/api/points')).json();
-    layer.clearLayers();
-    const ll=[];
-    for(const p of pts){
-      const c=COL[p.enc]||'#888';
-      L.circleMarker([p.lat,p.lon],{radius:4,color:c,fillColor:c,fillOpacity:.85,weight:1})
-        .bindPopup('<b>'+(p.ssid||'(hidden)')+'</b><br>'+p.bssid+'<br>'+p.enc+
-                   '<br>ch '+p.channel+' ('+p.band+' GHz) · '+p.rssi+' dBm')
-        .addTo(layer);
-      ll.push([p.lat,p.lon]);
-    }
-    if(!fitted && ll.length){map.fitBounds(ll,{padding:[40,40],maxZoom:17});fitted=true;}
+    gps.textContent=g.mode>=2?('FIX '+g.lat.toFixed(5)+', '+g.lon.toFixed(5)):'NO FIX';
+    gpsq.textContent='· sats '+g.sats+' · '+g.src;
+    const nets=await (await fetch('/api/networks')).json();
+    window._nets=nets;
+    const counts={}; for(const n of nets)counts[n.enc]=(counts[n.enc]||0)+1;
+    buildFilters(counts); topSSIDs(nets); render(nets);
   }catch(e){}
 }
 tick();setInterval(tick,5000);
@@ -577,6 +676,10 @@ def run_dashboard(store, gps, host, port, stop):
     @app.route("/api/points")
     def api_points():
         return jsonify(store.points())
+
+    @app.route("/api/networks")
+    def api_networks():
+        return jsonify(store.networks())
 
     @app.route("/api/gps")
     def api_gps():
