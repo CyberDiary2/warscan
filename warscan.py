@@ -551,6 +551,13 @@ PAGE = """<!doctype html><html><head><meta charset=utf-8>
    border-bottom:1px solid var(--border)}
  .ssid-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
  .ssid-cnt{color:var(--accent);font-size:11px}
+ .bar-row{display:flex;align-items:center;gap:6px;padding:1px 0;font-size:11px}
+ .bar-label{width:62px;flex-shrink:0;color:var(--muted);text-align:right}
+ .bar-track{flex:1;background:#0c130a;border-radius:2px;height:11px;overflow:hidden}
+ .bar-fill{height:100%;border-radius:2px;min-width:2px}
+ .bar-val{width:26px;flex-shrink:0;color:var(--accent);font-size:10px}
+ .legend{display:flex;gap:10px;margin-top:8px;font-size:10px;color:var(--muted)}
+ .legend span{display:flex;align-items:center;gap:4px}
  #map{background:var(--bg)}
  .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#17210f;color:var(--text)}
  .leaflet-popup-content b{color:var(--accent)}
@@ -570,6 +577,13 @@ PAGE = """<!doctype html><html><head><meta charset=utf-8>
   </div>
   <div class=sidebar>
     <div class=panel><h3>encryption — click to filter</h3><div id=enc-filters></div></div>
+    <div class=panel><h3>channels</h3><div id=chan-chart></div>
+      <div class=legend>
+        <span><span class=dot style="background:#6aa84f"></span>2.4</span>
+        <span><span class=dot style="background:#4aa3ff"></span>5</span>
+        <span><span class=dot style="background:#c586f0"></span>6</span>
+      </div></div>
+    <div class=panel><h3>signal strength</h3><div id=rssi-chart></div></div>
     <div class=panel><h3>top SSIDs</h3><div id=ssid-list></div></div>
   </div>
   <div id=map></div>
@@ -623,6 +637,34 @@ function buildFilters(counts){
   }
 }
 
+const BAND={'2.4':'#6aa84f','5':'#4aa3ff','6':'#c586f0'};
+function bars(el,rows,colfn){
+  const max=Math.max(1,...rows.map(r=>r[1]));
+  document.getElementById(el).innerHTML=rows.map(([label,val,key])=>
+    '<div class=bar-row><span class=bar-label>'+label+'</span>'+
+    '<span class=bar-track><span class=bar-fill style="width:'+(val/max*100)+
+    '%;background:'+colfn(key)+'"></span></span><span class=bar-val>'+val+'</span></div>'
+  ).join('')||'<span style="color:var(--muted)">none yet</span>';
+}
+function channelChart(nets){
+  const m={};
+  for(const n of nets){const k=n.band+'/'+n.channel;
+    if(!m[k])m[k]={c:0,ch:n.channel,band:n.band};m[k].c++;}
+  const rows=Object.values(m)
+    .sort((a,b)=>a.band===b.band?a.ch-b.ch:parseFloat(a.band)-parseFloat(b.band))
+    .map(o=>['ch '+o.ch+' ('+o.band+')',o.c,o.band]);
+  bars('chan-chart',rows,b=>BAND[b]||'#888');
+}
+function rssiChart(nets){
+  const buckets=[['≥ -50',r=>r>=-50],['-50 to -60',r=>r<-50&&r>=-60],
+    ['-60 to -70',r=>r<-60&&r>=-70],['-70 to -80',r=>r<-70&&r>=-80],['< -80',r=>r<-80]];
+  const grad=['#3ba55d','#8fcf6a','#d6b400','#f5a524','#e5484d'];
+  const rows=buckets.map(([lab,test],i)=>{
+    const c=nets.filter(n=>n.rssi!=null&&test(n.rssi)).length;
+    return [lab,c,i];
+  });
+  bars('rssi-chart',rows,i=>grad[i]);
+}
 function topSSIDs(nets){
   const m={};
   for(const n of nets){if(n.ssid)m[n.ssid]=(m[n.ssid]||0)+1;}
@@ -643,7 +685,8 @@ async function tick(){
     const nets=await (await fetch('/api/networks')).json();
     window._nets=nets;
     const counts={}; for(const n of nets)counts[n.enc]=(counts[n.enc]||0)+1;
-    buildFilters(counts); topSSIDs(nets); render(nets);
+    buildFilters(counts); channelChart(nets); rssiChart(nets);
+    topSSIDs(nets); render(nets);
   }catch(e){}
 }
 tick();setInterval(tick,5000);
