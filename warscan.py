@@ -599,7 +599,9 @@ const carto=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{
   {attribution:'&copy; OpenStreetMap &copy; CARTO',subdomains:'abcd',maxZoom:19});
 osm.addTo(map);
 L.control.layers({'OpenStreetMap':osm,'CARTO dark':carto},null,{position:'topright'}).addTo(map);
-const cluster=L.markerClusterGroup({maxClusterRadius:45,disableClusteringAtZoom:17});
+const cluster=(typeof L.markerClusterGroup==='function')
+  ?L.markerClusterGroup({maxClusterRadius:45,disableClusteringAtZoom:17})
+  :L.layerGroup();   // fall back to plain markers if the cluster CDN didn't load
 map.addLayer(cluster);
 let fitted=false;
 const col=e=>ENC[e]||'#888';
@@ -674,20 +676,21 @@ function topSSIDs(nets){
   ).join('')||'<span style="color:var(--muted)">none yet</span>';
 }
 
+const $=id=>document.getElementById(id);
 async function tick(){
   try{
     const s=await (await fetch('/api/stats')).json();
-    c_nets.textContent=s.networks; c_gps.textContent=s.with_gps;
-    c_open.textContent=s.open; c_obs.textContent=s.observations;
+    $('c-nets').textContent=s.networks; $('c-gps').textContent=s.with_gps;
+    $('c-open').textContent=s.open; $('c-obs').textContent=s.observations;
     const g=await (await fetch('/api/gps')).json();
-    gps.textContent=g.mode>=2?('FIX '+g.lat.toFixed(5)+', '+g.lon.toFixed(5)):'NO FIX';
-    gpsq.textContent='· sats '+g.sats+' · '+g.src;
+    $('gps').textContent=g.mode>=2?('FIX '+g.lat.toFixed(5)+', '+g.lon.toFixed(5)):'NO FIX';
+    $('gpsq').textContent='· sats '+g.sats+' · '+g.src;
     const nets=await (await fetch('/api/networks')).json();
     window._nets=nets;
     const counts={}; for(const n of nets)counts[n.enc]=(counts[n.enc]||0)+1;
     buildFilters(counts); channelChart(nets); rssiChart(nets);
     topSSIDs(nets); render(nets);
-  }catch(e){}
+  }catch(e){console.error('warscan tick failed:',e);}
 }
 tick();setInterval(tick,5000);
 </script></body></html>"""
